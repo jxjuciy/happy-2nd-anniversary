@@ -72,22 +72,25 @@ window.CONFIG = {
   // Music that plays by itself in a section (no buttons). It starts when the
   // section is on screen and stops when you scroll away.
   //  start: seconds to jump to (80 = the Sunflower chorus)
-  //  audio: optional mp3 in the audio folder, plays at exactly `volume`
+  //  audio: mp3 in the audio folder. Starts instantly (also on phones) at `volume`.
+  //         If the file isn't there, Spotify is used instead.
   sectionMusic: [
     { section: '#memories', title: 'Sunflower', artist: 'Rex Orange County',
       url: 'https://open.spotify.com/track/7h2nmmoWDi2UpfYKLKWLYB?si=a6673bd9e1d94124',
       audio: 'audio/sunflower.mp3', start: 80, volume: 0.5 },
-    { section: '#goofy', title: 'Our playlist', artist: '',
-      url: 'https://open.spotify.com/playlist/0KggXOUppEK3j5owILjcN6?si=0996162476a147bc' }
+    { section: '#goofy', title: 'Best Part', artist: 'H.E.R. & Daniel Caesar',
+      url: 'https://open.spotify.com/playlist/0KggXOUppEK3j5owILjcN6?si=0996162476a147bc',
+      audio: 'audio/goofy.mp3', volume: 0.5 }
   ],
   // Mixtape. Songs play inside the page.
+  //  audio: mp3 in the audio folder. If it's there it plays instantly; if not, Spotify is used.
   //  cover: '' uses the album art from Spotify, or put your own image path.
   //  color: the section background while this song is chosen.
   //  video: background video while this song plays, e.g. 'images/slideshow-blue.mp4'
   //  photo: faded picture of you two behind it, e.g. 'images/us1.jpg'
   //         ('' = uses your first memory photo).
   songs: [
-    { title: 'Totoong tayo', artist: 'Jin DC', color: '#3b4f8f', video: 'images/slideshow-blue.mp4', photo: 'images/sunset-sea.jpg', cover: '', url: 'https://open.spotify.com/track/1yMNVkAb74RJSpGrdJj1sU?si=a22a5af8570b4388' },
-    { title: 'Libu-Libong Buwan (Uuwian)', artist: 'Kyle Raphael', color: '#4b7a55', video: 'images/slideshow-green.mp4', photo: 'images/plaza-smile.jpg', cover: '', url: 'https://open.spotify.com/track/3cZUIZ8i74C1Kvnix4xZez?si=e4bb006b4fc34b55' }
+    { title: 'Totoong tayo', artist: 'Jin DC', audio: 'audio/totoong-tayo.mp3', color: '#3b4f8f', video: 'images/slideshow-blue.mp4', photo: 'images/sunset-sea.jpg', cover: '', url: 'https://open.spotify.com/track/1yMNVkAb74RJSpGrdJj1sU?si=a22a5af8570b4388' },
+    { title: 'Libu-Libong Buwan (Uuwian)', artist: 'Kyle Raphael', audio: 'audio/libu-libong-buwan.mp3', color: '#4b7a55', video: 'images/slideshow-green.mp4', photo: 'images/plaza-smile.jpg', cover: '', url: 'https://open.spotify.com/track/3cZUIZ8i74C1Kvnix4xZez?si=e4bb006b4fc34b55' }
   ]
 };

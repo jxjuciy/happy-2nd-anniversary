@@ -217,68 +217,94 @@ const state = {
 };
 
 /* ---------- 1) Section music: plays by itself, no buttons ----------
-   Each zone in CONFIG.sectionMusic starts when its section is on screen
-   and stops when you scroll away. */
+   Each zone in CONFIG.sectionMusic starts as soon as its section scrolls
+   into view and stops when you leave it.
+   - With an audio file (audio/...mp3) it starts instantly, also on phones,
+     at the exact volume. Tapping the envelope "unlocks" sound for the page.
+   - Without one, Spotify's player is used (slower to start on phones). */
 const chip = $('#bgm');
 const zones = (CONFIG.sectionMusic || []).map(z => ({ ...z, el: $(z.section) })).filter(z => z.el);
-let cur = null, wantPlay = false;
+let cur = null, actx = null, loadedUri = null;
 const setBgmUI = () => {
-  const z = cur;
-  chip.classList.toggle('show', !!z);
+  chip.classList.toggle('show', !!cur);
   chip.classList.toggle('on', state.bgm.playing);
-  if (!z) return;
-  $('#bgmName').textContent = z.title + (z.artist ? ` — ${z.artist}` : '');
+  if (!cur) return;
+  $('#bgmName').textContent = cur.title + (cur.artist ? ` — ${cur.artist}` : '');
   $('#bgmState').textContent = state.bgm.playing ? 'Now playing' : 'Our song';
 };
-// optional local audio file (exact volume, gentle fades)
-let au = null, auZone = null, fadeT = 0;
-const fadeTo = (target, ms, after) => {
-  cancelAnimationFrame(fadeT);
-  const from = au.volume, t0 = performance.now();
-  const step = now => {
-    const k = Math.min(1, (now - t0) / ms);
-    au.volume = Math.max(0, Math.min(1, from + (target - from) * k));
-    if (k < 1) fadeT = requestAnimationFrame(step); else after && after();
-  };
-  fadeT = requestAnimationFrame(step);
+// audio files for zones that have one
+zones.forEach(z => {
+  if (!z.audio) return;
+  const a = new Audio();
+  a.preload = 'auto'; a.loop = true; a.playsInline = true;
+  a.addEventListener('error', () => { z.au = null; if (cur === z) zoneEnter(z); });   // no file -> Spotify
+  a.addEventListener('playing', () => { if (cur === z) { state.bgm.playing = true; chip.classList.remove('blocked'); setBgmUI(); } });
+  a.addEventListener('loadedmetadata', () => { if (!z._placed) { try { a.currentTime = z.start || 0; } catch (e) {} z._placed = true; } });
+  a.src = z.audio;
+  z.au = a;
+});
+// volume through Web Audio so it also works on iPhone (where audio.volume is fixed)
+const hookGain = z => {
+  if (!actx || z.gain || !z.au) return;
+  try {
+    const src = actx.createMediaElementSource(z.au);
+    z.gain = actx.createGain(); z.gain.gain.value = 0;
+    src.connect(z.gain).connect(actx.destination);
+  } catch (e) {}
 };
-const fileZone = zones.find(z => z.audio);
-if (fileZone) {
-  au = new Audio(); au.preload = 'auto'; au.volume = 0; auZone = fileZone;
-  au.addEventListener('error', () => { au = null; auZone = null; if (cur === fileZone) zoneEnter(fileZone); });
-  au.addEventListener('ended', () => { au.currentTime = fileZone.start || 0; au.play().catch(() => {}); });
-  au.addEventListener('play', () => { state.bgm.playing = true; setBgmUI(); });
-  au.addEventListener('pause', () => { if (cur !== auZone) { state.bgm.playing = false; setBgmUI(); } });
-  au.src = fileZone.audio;
-}
+const fade = (z, to, ms) => {
+  const v = to * (z.volume ?? .5);
+  if (z.gain) { const g = z.gain.gain, t = actx.currentTime; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(v, t + ms / 1000); }
+  else if (z.au) z.au.volume = v;
+};
+// the envelope tap unlocks sound for the whole visit (phones need one tap)
+const unlock = () => {
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (e) {}
+  zones.forEach(z => {
+    if (!z.au) return;
+    hookGain(z);
+    const p = z.au.play();
+    if (p) p.then(() => { if (cur !== z) z.au.pause(); }).catch(() => {});
+  });
+  // warm up Spotify too, so it is ready when needed
+  if (player.bgm && zones.some(z => !z.au)) { player.bgm.play(); setTimeout(() => { if (!cur || cur.au) player.bgm.pause(); }, 250); }
+};
+$('#env').addEventListener('click', unlock, { once: true });
+document.addEventListener('touchend', () => { if (!actx) unlock(); }, { once: true, passive: true });
+
 const bgmBlocked = () => { chip.classList.add('blocked'); $('#bgmState').textContent = 'Tap once to start the music'; };
-let loadedUri = null;
 const zoneEnter = z => {
-  cur = z; wantPlay = true; setBgmUI();
+  cur = z; setBgmUI();
   if (player.mix && state.mix.playing) player.mix.pause();
-  if (au && auZone === z) {
-    if (!z._started) { try { au.currentTime = z.start || 0; } catch (e) {} z._started = true; }
-    au.play().then(() => fadeTo(z.volume ?? .5, 1500)).catch(e => { if (e.name === 'NotAllowedError') bgmBlocked(); });
+  CONFIG.songs.forEach(o => o.au && o.au.pause());
+  if (z.au) {
+    hookGain(z);
+    if (actx && actx.state === 'suspended') actx.resume();
+    if (z.gain) z.gain.gain.value = 0; else z.au.volume = 0;
+    z.au.play().then(() => fade(z, 1, 900)).catch(() => bgmBlocked());
     return;
   }
   const c = player.bgm; if (!c) return;
   const uri = uriOf(z.url);
   if (loadedUri !== uri) { c.loadUri(uri); loadedUri = uri; z._seeked = false; }
   c.play();
-  setTimeout(() => { if (cur === z && !state.bgm.playing) bgmBlocked(); }, 3500);
+  setTimeout(() => { if (cur === z && !state.bgm.playing) bgmBlocked(); }, 4000);
 };
 const zoneLeave = z => {
   if (cur !== z) return;
-  cur = null; wantPlay = false; chip.classList.remove('blocked');
-  if (au && auZone === z) { if (!au.paused) fadeTo(0, 900, () => au.pause()); }
+  cur = null; chip.classList.remove('blocked');
+  if (z.au) { fade(z, 0, 600); setTimeout(() => { if (cur !== z) z.au.pause(); }, 650); }
   else if (player.bgm) player.bgm.pause();
   state.bgm.playing = false; setBgmUI();
 };
-// "on screen" = the section crosses the middle of the window
+// tap the music tag (when a browser blocked it) to start it
+chip.addEventListener('click', () => { if (!actx) unlock(); if (cur) zoneEnter(cur); });
+// starts as soon as the section takes up part of the screen (first scroll)
 const zoneIO = new IntersectionObserver(es => es.forEach(e => {
   const z = zones.find(z => z.el === e.target);
-  if (e.isIntersecting) { if (cur && cur !== z) zoneLeave(cur); zoneEnter(z); } else zoneLeave(z);
-}), { rootMargin: '-45% 0px -45% 0px' });
+  if (e.isIntersecting) { if (cur && cur !== z) zoneLeave(cur); zoneEnter(z); }
+  else zoneLeave(z);
+}), { rootMargin: '-35% 0px -35% 0px' });
 zones.forEach(z => zoneIO.observe(z.el));
 setBgmUI();
 
@@ -323,12 +349,33 @@ const setMixUI = () => {
   const s = CONFIG.songs[m.cur];
   if (m.started) $('#now').innerHTML = `${m.playing ? 'Now playing' : 'Paused'}: <b>${esc(s.title)} — ${esc(s.artist)}</b>`;
 };
+// songs with an audio file play from the file (instant, no Spotify pop-ups)
+CONFIG.songs.forEach(s => {
+  if (!s.audio) return;
+  const a = new Audio(); a.preload = 'metadata'; a.playsInline = true;
+  a.addEventListener('error', () => { if (s.au === a) s.au = null; });
+  a.addEventListener('play', () => { state.mix.playing = true; state.mix.started = true; setMixUI(); });
+  a.addEventListener('pause', () => { if (s.au === a && CONFIG.songs[state.mix.cur] === s) { state.mix.playing = false; setMixUI(); } });
+  a.addEventListener('ended', () => { state.mix.playing = false; setMixUI(); });
+  a.src = s.audio; s.au = a;
+});
+const stopZoneMusic = () => { zones.forEach(z => z.au && z.au.pause()); if (player.bgm) player.bgm.pause(); };
 const playTrack = i => {
-  const c = player.mix, m = state.mix;
+  const m = state.mix, s = CONFIG.songs[i];
   setBackdrop(i);
-  if (!c) { m.cur = i; $('#now').textContent = 'The player is still loading — check your internet connection and try again in a moment.'; return; }
+  stopZoneMusic();
+  CONFIG.songs.forEach((o, j) => { if (j !== i && o.au) o.au.pause(); });
+  if (s.au) {
+    if (player.mix && state.mix.playing && CONFIG.songs[m.cur] !== s) player.mix.pause();
+    m.cur = i; m.started = true;
+    if (s.au.paused) s.au.play().catch(() => {}); else s.au.pause();
+    setMixUI();
+    return;
+  }
+  const c = player.mix;
+  if (!c) { m.cur = i; $('#now').textContent = 'The player is still loading. Try again in a moment.'; return; }
   if (i === m.cur && m.started) { c.togglePlay(); return; }
-  if (i !== m.cur) c.loadUri(uriOf(CONFIG.songs[i].url));
+  if (i !== m.cur) c.loadUri(uriOf(s.url));
   m.cur = i; m.started = true;
   c.play();
   setMixUI();
@@ -342,7 +389,7 @@ window.onSpotifyIframeApiReady = API => {
     player.bgm = c; loadedUri = uriOf(first.url);
     c.addListener('playback_update', ({ data }) => {
       const z = cur;
-      if (z && au && auZone === z) return;
+      if (z && z.au) return;
       state.bgm.playing = !data.isPaused;
       if (state.bgm.playing) {
         chip.classList.remove('blocked');
@@ -351,13 +398,13 @@ window.onSpotifyIframeApiReady = API => {
       }
       setBgmUI();
     });
-    if (cur) zoneEnter(cur);
+    if (cur && !cur.au) zoneEnter(cur);
   });
   API.createController($('#mixEmbed'), { uri: uriOf(CONFIG.songs[0].url), width: '100%', height: 152 }, c => {
     player.mix = c;
     c.addListener('playback_update', ({ data }) => {
       state.mix.playing = !data.isPaused;
-      if (state.mix.playing) { state.mix.started = true; if (cur) { if (au && auZone === cur) au.pause(); else if (player.bgm) player.bgm.pause(); } }
+      if (state.mix.playing) { state.mix.started = true; stopZoneMusic(); }
       setMixUI();
     });
   });

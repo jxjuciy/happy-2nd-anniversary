@@ -183,9 +183,9 @@ if (CONFIG.ending && CONFIG.ending.src) {
 const PAUSE = '<svg viewBox="0 0 16 16"><path d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg>';
 const NOTE = '<svg viewBox="0 0 16 16"><path d="M6 2v8.2A2.5 2.5 0 1 0 7.5 12.5V5.5l5-1.2v4.4A2.5 2.5 0 1 0 14 11V1.5z"/></svg>';
 const trackId = url => (String(url).match(/track[\/:]([A-Za-z0-9]+)/) || [])[1];
-const uriOf = url => 'spotify:track:' + trackId(url);
-const bg = CONFIG.memoriesSong;
-$('#bgmName').textContent = `${bg.title} — ${bg.artist}`;
+const uriOf = url => { const m = String(url).match(/(track|playlist|album)[\/:]([A-Za-z0-9]+)/); return m ? `spotify:${m[1]}:${m[2]}` : url; };
+const bg = {};
+
 
 // Tracklist
 $('#tracks').innerHTML = CONFIG.songs.map((s, i) => `
@@ -208,27 +208,30 @@ CONFIG.songs.forEach((s, i) => {
   if (s.cover) return;
   loadCover(s.url, src => { const el = document.querySelector(`[data-cover="${i}"]`); if (el) el.innerHTML = `<img src="${esc(src)}" alt="">`; });
 });
-loadCover(bg.url, src => { $('#bgmDisc').innerHTML = `<img src="${esc(src)}" alt="">`; });
+
 
 const player = { bgm: null, mix: null };
 const state = {
-  bgm: { mode: bg.audio ? 'file' : 'spotify', inView: false, muted: false, started: false, playing: false, seeked: false },
+  bgm: { playing: false },
   mix: { cur: 0, started: false, playing: false }
 };
 
-/* ---------- 1) Background music for Our memories ---------- */
+/* ---------- 1) Section music: plays by itself, no buttons ----------
+   Each zone in CONFIG.sectionMusic starts when its section is on screen
+   and stops when you scroll away. */
 const chip = $('#bgm');
+const zones = (CONFIG.sectionMusic || []).map(z => ({ ...z, el: $(z.section) })).filter(z => z.el);
+let cur = null, wantPlay = false;
 const setBgmUI = () => {
-  const b = state.bgm;
-  chip.classList.toggle('on', b.playing);
-  chip.classList.toggle('muted', b.muted);
-  $('#bgmMute').innerHTML = b.muted ? NOTE : PAUSE;
-  $('#bgmMute').setAttribute('aria-label', b.muted ? 'Play the background music' : 'Pause the background music');
-  $('#bgmState').textContent = b.muted ? 'Music paused' : b.playing ? 'Playing softly' : 'Our song';
+  const z = cur;
+  chip.classList.toggle('show', !!z);
+  chip.classList.toggle('on', state.bgm.playing);
+  if (!z) return;
+  $('#bgmName').textContent = z.title + (z.artist ? ` — ${z.artist}` : '');
+  $('#bgmState').textContent = state.bgm.playing ? 'Now playing' : 'Our song';
 };
-
-// a) local audio file: exact volume + gentle fades
-let au = null, fadeT = 0;
+// optional local audio file (exact volume, gentle fades)
+let au = null, auZone = null, fadeT = 0;
 const fadeTo = (target, ms, after) => {
   cancelAnimationFrame(fadeT);
   const from = au.volume, t0 = performance.now();
@@ -239,48 +242,44 @@ const fadeTo = (target, ms, after) => {
   };
   fadeT = requestAnimationFrame(step);
 };
-if (bg.audio) {
-  au = new Audio();
-  au.preload = 'auto';
-  au.volume = 0;
-  au.addEventListener('error', () => { au = null; state.bgm.mode = 'spotify'; state.bgm.started = false; chip.classList.remove('blocked'); if (state.bgm.inView) bgmEnter(); });
-  au.addEventListener('ended', () => { au.currentTime = bg.start || 0; au.play().catch(() => {}); });
+const fileZone = zones.find(z => z.audio);
+if (fileZone) {
+  au = new Audio(); au.preload = 'auto'; au.volume = 0; auZone = fileZone;
+  au.addEventListener('error', () => { au = null; auZone = null; if (cur === fileZone) zoneEnter(fileZone); });
+  au.addEventListener('ended', () => { au.currentTime = fileZone.start || 0; au.play().catch(() => {}); });
   au.addEventListener('play', () => { state.bgm.playing = true; setBgmUI(); });
-  au.addEventListener('pause', () => { state.bgm.playing = false; setBgmUI(); });
-  au.src = bg.audio;
+  au.addEventListener('pause', () => { if (cur !== auZone) { state.bgm.playing = false; setBgmUI(); } });
+  au.src = fileZone.audio;
 }
-
-const bgmBlocked = () => { chip.classList.add('blocked'); $('#bgmState').textContent = 'Tap play to start the music'; };
-const bgmEnter = () => {
-  const b = state.bgm;
-  if (b.muted) return;
+const bgmBlocked = () => { chip.classList.add('blocked'); $('#bgmState').textContent = 'Tap once to start the music'; };
+let loadedUri = null;
+const zoneEnter = z => {
+  cur = z; wantPlay = true; setBgmUI();
   if (player.mix && state.mix.playing) player.mix.pause();
-  if (b.mode === 'file' && au) {
-    if (!b.started) { try { au.currentTime = bg.start || 0; } catch (e) {} b.started = true; }
-    au.play().then(() => fadeTo(bg.volume ?? .5, 1500)).catch(e => { if (au && e.name === 'NotAllowedError') bgmBlocked(); });
-  } else if (player.bgm) {
-    if (!b.started) { player.bgm.play(); b.started = true; } else player.bgm.resume();
-    setTimeout(() => { if (b.inView && !b.muted && !b.playing) bgmBlocked(); }, 3500);
+  if (au && auZone === z) {
+    if (!z._started) { try { au.currentTime = z.start || 0; } catch (e) {} z._started = true; }
+    au.play().then(() => fadeTo(z.volume ?? .5, 1500)).catch(e => { if (e.name === 'NotAllowedError') bgmBlocked(); });
+    return;
   }
+  const c = player.bgm; if (!c) return;
+  const uri = uriOf(z.url);
+  if (loadedUri !== uri) { c.loadUri(uri); loadedUri = uri; z._seeked = false; }
+  c.play();
+  setTimeout(() => { if (cur === z && !state.bgm.playing) bgmBlocked(); }, 3500);
 };
-const bgmLeave = () => {
-  if (state.bgm.mode === 'file' && au) { if (!au.paused) fadeTo(0, 900, () => au.pause()); }
-  else if (player.bgm && state.bgm.playing) player.bgm.pause();
+const zoneLeave = z => {
+  if (cur !== z) return;
+  cur = null; wantPlay = false; chip.classList.remove('blocked');
+  if (au && auZone === z) { if (!au.paused) fadeTo(0, 900, () => au.pause()); }
+  else if (player.bgm) player.bgm.pause();
+  state.bgm.playing = false; setBgmUI();
 };
-$('#bgmMute').addEventListener('click', () => {
-  const b = state.bgm;
-  b.muted = !b.muted;
-  chip.classList.remove('blocked');
-  if (b.muted) bgmLeave(); else bgmEnter();
-  setBgmUI();
-});
-// "on screen" = the memories section crosses the middle of the window
-const bgmIO = new IntersectionObserver(([en]) => {
-  state.bgm.inView = en.isIntersecting;
-  chip.classList.toggle('show', en.isIntersecting);
-  if (en.isIntersecting) bgmEnter(); else { chip.classList.remove('blocked'); bgmLeave(); }
-}, { rootMargin: '-40% 0px -40% 0px' });
-bgmIO.observe($('#memories'));
+// "on screen" = the section crosses the middle of the window
+const zoneIO = new IntersectionObserver(es => es.forEach(e => {
+  const z = zones.find(z => z.el === e.target);
+  if (e.isIntersecting) { if (cur && cur !== z) zoneLeave(cur); zoneEnter(z); } else zoneLeave(z);
+}), { rootMargin: '-45% 0px -45% 0px' });
+zones.forEach(z => zoneIO.observe(z.el));
 setBgmUI();
 
 /* ---------- 2) Mixtape + song backdrops ---------- */
@@ -338,24 +337,27 @@ document.querySelectorAll('.tr').forEach(t => t.addEventListener('click', () => 
 
 /* ---------- Spotify players ---------- */
 window.onSpotifyIframeApiReady = API => {
-  if (bg.url) API.createController($('#bgmEmbed'), { uri: uriOf(bg.url), width: '100%', height: 80 }, c => {
-    player.bgm = c;
+  const first = zones.find(z => z.url);
+  if (first) API.createController($('#bgmEmbed'), { uri: uriOf(first.url), width: '100%', height: 80 }, c => {
+    player.bgm = c; loadedUri = uriOf(first.url);
     c.addListener('playback_update', ({ data }) => {
-      const b = state.bgm;
-      if (b.mode !== 'spotify') return;
-      b.playing = !data.isPaused;
-      // jump to the chorus the first time it starts
-      if (b.playing && !b.seeked && bg.start) { b.seeked = true; c.seek(bg.start); }
-      if (b.playing) { chip.classList.remove('blocked'); if (!b.inView || b.muted) c.pause(); }
+      const z = cur;
+      if (z && au && auZone === z) return;
+      state.bgm.playing = !data.isPaused;
+      if (state.bgm.playing) {
+        chip.classList.remove('blocked');
+        if (!z) { c.pause(); return; }
+        if (z.start && !z._seeked) { z._seeked = true; c.seek(z.start); }
+      }
       setBgmUI();
     });
-    if (state.bgm.inView && state.bgm.mode === 'spotify') bgmEnter();
+    if (cur) zoneEnter(cur);
   });
   API.createController($('#mixEmbed'), { uri: uriOf(CONFIG.songs[0].url), width: '100%', height: 152 }, c => {
     player.mix = c;
     c.addListener('playback_update', ({ data }) => {
       state.mix.playing = !data.isPaused;
-      if (state.mix.playing) state.mix.started = true;
+      if (state.mix.playing) { state.mix.started = true; if (cur) { if (au && auZone === cur) au.pause(); else if (player.bgm) player.bgm.pause(); } }
       setMixUI();
     });
   });
